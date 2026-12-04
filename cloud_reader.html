@@ -2122,7 +2122,7 @@
   closeBtn.addEventListener("click", closeModal);
 
   async function fetchDriveFile(fileId, token, asBinary) {
-    const resp = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media&supportsAllDrives=True", {
+    const resp = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media&supportsAllDrives=true", {
       headers: { Authorization: "Bearer " + token }
     });
     if (resp.status === 401) {
@@ -2131,7 +2131,16 @@
       throw new Error("授權已過期，請重新點擊登入按鈕。");
     }
     if (!resp.ok) {
-      throw new Error("Google Drive 讀取失敗 (HTTP " + resp.status + ")");
+      let detail = "";
+      try {
+        const errData = await resp.json();
+        detail = (errData && errData.error && errData.error.message) ? ("：" + errData.error.message) : "";
+      } catch (e) {}
+      if (resp.status === 403) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(TOKEN_EXP_KEY);
+      }
+      throw new Error("Google Drive 讀取失敗 (HTTP " + resp.status + ")" + detail);
     }
     return asBinary ? await resp.arrayBuffer() : await resp.text();
   }
@@ -2210,7 +2219,7 @@
           loadBothWithToken(resp.access_token);
         }
       });
-      tokenClient.requestAccessToken({ prompt: "" });
+      tokenClient.requestAccessToken({ prompt: "consent" });
     } catch (err) {
       setStatus("❌ " + (err.message || String(err)), "err");
       authBtn.disabled = false;
