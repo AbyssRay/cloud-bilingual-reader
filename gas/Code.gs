@@ -1,43 +1,87 @@
 /**
- * Cloud BilingualReader — Google Apps Script Web App Bridge (`Code.gs`)
+ * Auto-Lit-Pipeline Unified Web App — Research Hub + Cloud BilingualReader (`Code.gs`)
  *
- * Replaces GitHub Pages (`*.github.io`) with a Google-hosted Web App
+ * Replaces GitHub Pages (`*.github.io`) with a single Google-hosted Web App
  * (`https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`) so corporate
- * firewalls blocking `*.github.io` can still open side-by-side PDF + Markdown
- * bilingual translations directly from private Google Drive — with ZERO
- * external CDNs and ZERO Google Cloud Console OAuth Client ID setup.
+ * firewalls blocking `*.github.io` can bookmark and refresh BOTH:
+ *   1. Multi-Topic Research Hub (`research_hub_all_topics.html`)
+ *      - Default route: `.../exec` or `.../exec?view=hub` or `.../exec?topic=co2-capture-absorbents`
+ *      - Bookmark once, press F5 after any pipeline run to see latest updates immediately!
+ *   2. Cloud BilingualReader (`cloud_reader.html`)
+ *      - Reader route: `.../exec?pdf_id=<ID>&md_id=<ID>&title=<TITLE>` or `.../exec?view=reader`
+ *      - Streams private Google Drive PDF (chunked 4 MiB) + Markdown directly via `drive.readonly`.
  *
- * Architecture:
- *   1. `doGet(e)` reads canonical `cloud_reader.html` from Google Drive
- *      (in-place updatable without redeploying GAS) and injects `?pdf_id`,
- *      `?md_id`, and `?title` safely into `<!--GAS_BOOT_PARAMS-->`.
- *   2. Client-side `cloud_reader.html` detects `google.script.run` and calls
- *      `gasGetMarkdown()` + chunked `gasGetPdfMeta()` / `gasGetPdfChunk()`.
- *   3. Only requires the single least-privilege scope: `drive.readonly`.
- *
- * Recommended Deployment Settings:
- *   - Execute as: Me
- *   - Who has access: Only myself (personal private library)
+ * Updating existing deployment WITHOUT changing URL:
+ *   Deploy (部署) -> Manage deployments (管理部署作業) -> Edit (鉛筆) ->
+ *   Version: New version (新版本) -> Deploy (部署).
  */
 
 var DEFAULT_READER_HTML_FILE_ID = "1z868qeIS9ZUL8IzULehMsap-mSL7DwAB";
+var DEFAULT_HUB_HTML_FILE_ID = "1ulPLDzJr_3tLYWzVzVw0YJ6PfxpBvze_";
 var DEFAULT_DRIVE_FOLDER_ID = "1noQKi5ERV2jZg7XRkdzxtmc4nMmU9PKO";
+
 var DEFAULT_READER_HTML_NAME = "cloud_reader.html";
+var DEFAULT_HUB_HTML_NAME = "research_hub_all_topics.html";
 
 var PDF_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB raw (~5.33 MiB base64 per RPC call)
 var MAX_PDF_BYTES = 48 * 1024 * 1024;  // DriveApp Blob safety limit
 var MAX_MD_BYTES = 15 * 1024 * 1024;
 var FILE_ID_RE = /^[a-zA-Z0-9_-]{10,128}$/;
+var TOPIC_SLUG_RE = /^[a-z0-9_-]{1,80}$/;
 
 /**
- * Web App HTTP GET entrypoint.
- * Query params:
- *   - pdf_id: Google Drive file ID of the original academic PDF
- *   - md_id:  Google Drive file ID of the translated Markdown (.md)
- *   - title:  Optional paper title for browser tab & loading card
+ * Unified Web App HTTP GET entrypoint.
+ *
+ * Routing:
+ *   - Has `pdf_id` or `md_id`, or `view=reader` -> serves `cloud_reader.html`
+ *   - Otherwise (bare `/exec`, `view=hub`, or `topic=<slug>`) -> serves `research_hub_all_topics.html`
  */
 function doGet(e) {
   var params = (e && e.parameter) ? e.parameter : {};
+  var view = String(params.view || "").trim().toLowerCase();
+  var rawPdfId = String(params.pdf_id || "").trim();
+  var rawMdId = String(params.md_id || "").trim();
+
+  var isReaderRoute = Boolean(rawPdfId || rawMdId || view === "reader");
+  if (isReaderRoute) {
+    return serveCloudReader_(params);
+  }
+  return serveResearchHub_(params);
+}
+
+function serveResearchHub_(params) {
+  var topicSlug = String((params && params.topic) || "").trim().toLowerCase();
+  if (topicSlug && !TOPIC_SLUG_RE.test(topicSlug)) {
+    topicSlug = "";
+  }
+
+  var hubFile = resolveDriveHtmlFile_(
+    "HUB_HTML_FILE_ID",
+    DEFAULT_HUB_HTML_FILE_ID,
+    DEFAULT_HUB_HTML_NAME
+  );
+  var html = hubFile.getBlob().getDataAsString("UTF-8");
+
+  if (topicSlug) {
+    html = html.replace(
+      /(<script\s+id="hub-topics-data"\s+type="application\/json"\s+data-default-slug=")[^"]*(")/i,
+      function (_match, prefix, suffix) {
+        return prefix + topicSlug + suffix;
+      }
+    );
+  }
+
+  var pageTitle = topicSlug
+    ? ("Auto-Lit Research Hub (" + topicSlug + ")")
+    : "Auto-Lit Multi-Topic Research Hub";
+
+  return HtmlService.createHtmlOutput(html)
+    .setTitle(pageTitle)
+    .addMetaTag("viewport", "width=device-width, initial-scale=1")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+function serveCloudReader_(params) {
   var rawPdfId = String(params.pdf_id || "").trim();
   var rawMdId = String(params.md_id || "").trim();
   var title = String(params.title || "").trim().slice(0, 300);
@@ -45,7 +89,11 @@ function doGet(e) {
   var pdfId = rawPdfId ? validateFileId_(rawPdfId, "pdf_id") : "";
   var mdId = rawMdId ? validateFileId_(rawMdId, "md_id") : "";
 
-  var readerFile = resolveReaderHtmlFile_();
+  var readerFile = resolveDriveHtmlFile_(
+    "READER_HTML_FILE_ID",
+    DEFAULT_READER_HTML_FILE_ID,
+    DEFAULT_READER_HTML_NAME
+  );
   var html = readerFile.getBlob().getDataAsString("UTF-8");
 
   var bootPayload = {
@@ -166,23 +214,48 @@ function gasGetPdfChunk(fileId, chunkIndex, chunkSize) {
 }
 
 /**
- * Optional one-click diagnostic in Apps Script Editor:
- * Run `gasHealthCheck` once to authorize `drive.readonly` and verify `cloud_reader.html`.
+ * One-click diagnostic in Apps Script Editor:
+ * Run `gasHealthCheck` to verify `drive.readonly` access to BOTH
+ * `cloud_reader.html` and `research_hub_all_topics.html`.
  */
 function gasHealthCheck() {
-  var file = resolveReaderHtmlFile_();
-  var html = file.getBlob().getDataAsString("UTF-8");
-  var hasBootMarker = html.indexOf("<!--GAS_BOOT_PARAMS-->") !== -1;
+  var readerFile = resolveDriveHtmlFile_(
+    "READER_HTML_FILE_ID",
+    DEFAULT_READER_HTML_FILE_ID,
+    DEFAULT_READER_HTML_NAME
+  );
+  var readerHtml = readerFile.getBlob().getDataAsString("UTF-8");
+  var hasBootMarker = readerHtml.indexOf("<!--GAS_BOOT_PARAMS-->") !== -1;
+
+  var hubFile = resolveDriveHtmlFile_(
+    "HUB_HTML_FILE_ID",
+    DEFAULT_HUB_HTML_FILE_ID,
+    DEFAULT_HUB_HTML_NAME
+  );
+  var hubHtml = hubFile.getBlob().getDataAsString("UTF-8");
+  var hasHubData = hubHtml.indexOf('id="hub-topics-data"') !== -1;
+
   var summary = {
-    ok: hasBootMarker,
-    fileId: file.getId(),
-    fileName: file.getName(),
-    sizeBytes: file.getSize(),
-    hasGasBootMarker: hasBootMarker
+    ok: hasBootMarker && hasHubData,
+    reader: {
+      fileId: readerFile.getId(),
+      fileName: readerFile.getName(),
+      sizeBytes: readerFile.getSize(),
+      hasGasBootMarker: hasBootMarker
+    },
+    hub: {
+      fileId: hubFile.getId(),
+      fileName: hubFile.getName(),
+      sizeBytes: hubFile.getSize(),
+      hasHubData: hasHubData
+    }
   };
   Logger.log(JSON.stringify(summary, null, 2));
   if (!hasBootMarker) {
     throw new Error("cloud_reader.html 缺少 <!--GAS_BOOT_PARAMS--> 標記，請更新 Drive 上的新版 cloud_reader.html。");
+  }
+  if (!hasHubData) {
+    throw new Error("research_hub_all_topics.html 缺少 hub-topics-data，請確認 Drive 檔案是否正確。");
   }
   return summary;
 }
@@ -222,15 +295,15 @@ function getValidatedPdfFile_(cleanId) {
   return file;
 }
 
-function resolveReaderHtmlFile_() {
+function resolveDriveHtmlFile_(propKey, defaultFileId, fallbackName) {
   var props = PropertiesService.getScriptProperties();
-  var propId = String(props.getProperty("READER_HTML_FILE_ID") || "").trim();
+  var propId = String(props.getProperty(propKey) || "").trim();
   var candidateIds = [];
   if (propId && FILE_ID_RE.test(propId)) {
     candidateIds.push(propId);
   }
-  if (DEFAULT_READER_HTML_FILE_ID && FILE_ID_RE.test(DEFAULT_READER_HTML_FILE_ID)) {
-    candidateIds.push(DEFAULT_READER_HTML_FILE_ID);
+  if (defaultFileId && FILE_ID_RE.test(defaultFileId)) {
+    candidateIds.push(defaultFileId);
   }
 
   for (var i = 0; i < candidateIds.length; i++) {
@@ -246,7 +319,7 @@ function resolveReaderHtmlFile_() {
 
   if (DEFAULT_DRIVE_FOLDER_ID && FILE_ID_RE.test(DEFAULT_DRIVE_FOLDER_ID)) {
     var folder = DriveApp.getFolderById(DEFAULT_DRIVE_FOLDER_ID);
-    var it = folder.getFilesByName(DEFAULT_READER_HTML_NAME);
+    var it = folder.getFilesByName(fallbackName);
     while (it.hasNext()) {
       var found = it.next();
       if (!found.isTrashed()) {
@@ -256,8 +329,8 @@ function resolveReaderHtmlFile_() {
   }
 
   throw new Error(
-    "找不到 Google Drive 上的 cloud_reader.html。" +
-    "請確認檔案存在於 Auto-lit-pipeline 資料夾，或在「專案設定 → 指令碼屬性」設定 READER_HTML_FILE_ID。"
+    "找不到 Google Drive 上的 " + fallbackName + "。" +
+    "請確認檔案存在於 Auto-lit-pipeline 資料夾，或在「專案設定 → 指令碼屬性」設定 " + propKey + "。"
   );
 }
 
@@ -266,6 +339,7 @@ function safeJsonForScript_(obj) {
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/&/g, "\\u0026")
+    .replace(/`/g, "\\u0060")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
 }
