@@ -78,7 +78,7 @@ function serveResearchHub_(params) {
   return HtmlService.createHtmlOutput(html)
     .setTitle(pageTitle)
     .addMetaTag("viewport", "width=device-width, initial-scale=1")
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 function serveCloudReader_(params) {
@@ -124,7 +124,7 @@ function serveCloudReader_(params) {
   return HtmlService.createHtmlOutput(html)
     .setTitle(pageTitle)
     .addMetaTag("viewport", "width=device-width, initial-scale=1")
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 /**

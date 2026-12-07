@@ -24,6 +24,12 @@ Unified, stateless, Zero-CDN Google Apps Script Web App (`https://script.google.
 3. Click the **Edit (✏️)** icon on your active Web App deployment, change **Version** to **New version (新版本)**, and click **Deploy (部署)**.
 4. Your existing `/exec` URL remains unchanged — bookmark it to open the live Multi-Topic Research Hub!
 
+### Optional: Hide the Top Google Apps Script Banner (Google Sites Embed)
+`gas/Code.gs` sets `HtmlService.XFrameOptionsMode.ALLOWALL` (safe when Web App access is locked to **Only myself**). To open the Hub without Google's top Apps Script info banner:
+1. Create a private page on [sites.google.com](https://sites.google.com) (shared only with yourself).
+2. Click **Insert (插入) → Embed (嵌入) → By URL (透過網址)**, paste your `/exec` URL, select **Whole page (整個網頁)**, resize to full width/height, and publish privately.
+3. Bookmark the published Google Sites URL — pressing **F5** always loads the latest `research_hub_all_topics.html` with no warning banner.
+
 ## Rebuilding `cloud_reader.html`
 
 ```bash
